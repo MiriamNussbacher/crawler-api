@@ -13,25 +13,26 @@ One project per layer, plus a dependency-free Domain project that the Worker wil
 ```
 Crawler.slnx
 src/
-  Crawler.Domain/        CrawlJob, JobStatus, Messages/CrawlJobRequested   (no deps)
+  Crawler.Domain/        CrawlJob, Page, Edge, JobStatus, Messages/CrawlJobRequested   (no deps)
   Crawler.Dtos/          CreateCrawlJobRequest, CreateCrawlJobResponse,
                          CrawlJobResponse, Validation/AbsoluteHttpUrlAttribute
-  Crawler.Repositories/  CrawlerDbContext, Configurations/CrawlJobConfiguration,
-                         ICrawlJobRepository, CrawlJobRepository, Migrations/,
-                         DependencyInjection (AddRepositories)
+  Crawler.Repositories/  CrawlerDbContext, Configurations/ (CrawlJob, Page, Edge),
+                         ICrawlJobRepository, CrawlJobRepository, Migrations/
   Crawler.Services/      ICrawlJobService, CrawlJobService,
                          Messaging/IMessagePublisher, KafkaMessagePublisher, KafkaOptions,
-                         JobEnqueueFailedException, DependencyInjection (AddServices)
+                         JobEnqueueFailedException
   Crawler.Api/           Controllers/CrawlJobsController, GlobalExceptionHandler,
                          Program.cs, appsettings*.json, Crawler.Api.http
   Crawler.Worker/        (later; references Domain + Repositories)
 ```
 
 - References: Api → Services, Dtos · Services → Repositories, Dtos, Domain · Repositories → Domain.
-- Each layer registers its own services through an `IServiceCollection` extension; `Program.cs` is the composition root.
+- All DI registrations (`AddDbContext`, services, repositories) live directly in `Program.cs`, with no per-layer extension methods.
 - DI lifetimes: DbContext, repository and service are Scoped. `KafkaMessagePublisher` and `TimeProvider.System` are Singletons.
 
 ## Data model
+
+Code-first: plain entities in `Crawler.Domain` (public setters, `required` for mandatory strings, no navigation properties), fluent config in `Crawler.Repositories/Configurations`, migrations applied manually.
 
 ### `CrawlJobs`
 
@@ -39,16 +40,48 @@ src/
 |---|---|---|
 | Id | bigint identity | PK |
 | JobId | uniqueidentifier NOT NULL | unique index; public id, generated in code (`Guid.CreateVersion7()`) |
-| Url | nvarchar(2048) NOT NULL | |
+| Url | nvarchar(2048) NOT NULL | input URL |
+| StartingDomain | nvarchar(255) NOT NULL | host of the input URL |
 | MaxDepth | int NOT NULL | |
 | Status | nvarchar(20) NOT NULL | enum stored as string |
-| CreatedAt | datetime2 NOT NULL | UTC |
+| PagesCrawled | int NOT NULL DEFAULT 0 | progress |
+| CreatedAt | datetime2 NOT NULL | UTC; index `CreatedAt DESC` for paginated history |
 | StartedAt, CompletedAt | datetime2 NULL | UTC, set by the Worker |
 | FailureReason | nvarchar(1000) NULL | |
 
-- Fluent configuration only; no annotations on entities.
-- The `CreatedAt` index for history is added together with the history endpoint.
-- Pages and edges: designed with the Worker step.
+History is a query over `CrawlJobs` (no separate table).
+
+### `Pages`
+
+One row per discovered URL per job, including links that are not crawled (external, beyond `maxDepth`, over the page limit). For those, the crawl columns stay NULL.
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | bigint identity | PK |
+| CrawlJobId | bigint NOT NULL | FK → CrawlJobs, cascade delete |
+| Url | nvarchar(2048) NOT NULL | normalized absolute URL |
+| UrlHash | binary(32) | persisted computed `HASHBYTES('SHA2_256', Url)`. An index key is limited to 1700 bytes, so uniqueness is enforced on the hash. |
+| Depth | int NOT NULL | start page = 0 |
+| TotalOutgoingLinks, InternalOutgoingLinks | int NULL | NULL = not crawled |
+| DomainLinkRatio | decimal(5,4) NULL | computed by the Worker |
+| CrawledAt | datetime2 NULL | UTC |
+
+Unique `(CrawlJobId, UrlHash)`: a URL is stored once per job, even when a message is redelivered.
+
+### `Edges`
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | bigint identity | PK |
+| CrawlJobId | bigint NOT NULL | FK → CrawlJobs, cascade delete |
+| ParentPageId | bigint NOT NULL | FK → Pages, NO ACTION |
+| ChildPageId | bigint NOT NULL | FK → Pages, NO ACTION |
+
+- Unique `(CrawlJobId, ParentPageId, ChildPageId)`, plus indexes on both page FKs.
+- The page FKs use NO ACTION because SQL Server rejects multiple cascade paths. Deleting a job still removes its pages and edges, through the cascades from `CrawlJobs`.
+- The tree is built in memory in the API from 2 queries (`Pages` + `Edges` by `CrawlJobId`), with no recursive SQL.
+
+Migrations: `InitialCreate`, `AddPagesAndEdges`.
 
 ## Endpoints (current step)
 
@@ -75,7 +108,7 @@ src/
 ## Infrastructure (docker-compose.yml)
 
 - `seq`: already present.
-- `sqlserver`: `mcr.microsoft.com/mssql/server:2022-latest`, port 1433, SA password from `.env` (gitignored; `.env.example` committed).
+- `sqlserver`: `mcr.microsoft.com/mssql/server:2022-latest`, port 1433, fixed **local-dev-only** SA password in the compose file (no `.env`).
 - `kafka`: `apache/kafka`, KRaft single node, host listener `localhost:9092`.
 - `kafka-init`: one-shot container that creates `crawl-jobs.requested` with `kafka-topics.sh --create --if-not-exists`.
 - For now the API runs locally (`dotnet run`); its connection string comes from `dotnet user-secrets`.

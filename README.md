@@ -1,0 +1,54 @@
+# Crawler
+
+A job-based web crawler: a Crawl API creates crawl jobs and a Worker processes them asynchronously over Kafka. Jobs, pages and links are stored in SQL Server.
+
+> Work in progress: this README grows with each step. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
+
+## Prerequisites
+
+- .NET 10 SDK
+- Docker Desktop
+
+## How to run locally
+
+All commands run from the repository root.
+
+### 1. Start the infrastructure
+
+```powershell
+docker compose up -d
+```
+
+This starts:
+
+| Service | Port | Notes |
+|---------|------|-------|
+| SQL Server 2022 (Developer edition) | `localhost,1433` | user `sa`, password `Crawler_Dev_Pa55!` |
+| Seq (log viewer) | UI: http://localhost:8081, ingestion: 5341 | |
+
+The SA password in `docker-compose.yml` is a **local development password only**. Never use it outside your machine.
+
+### 2. Configure the API connection string (user-secrets)
+
+The connection string is not stored in `appsettings.json`. Keep it in .NET user-secrets, which live in your user profile outside the repository:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:CrawlerDb" "Server=localhost,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" --project src/Crawler.Api
+```
+
+Non-secret settings go in `appsettings.json` / `appsettings.{Environment}.json`.
+
+### 3. Create the database
+
+The schema is code-first: EF Core migrations live in `src/Crawler.Repositories/Migrations` and are applied manually.
+
+```powershell
+dotnet tool restore
+dotnet ef database update --project src/Crawler.Repositories --startup-project src/Crawler.Api
+```
+
+To add a migration after changing the model:
+
+```powershell
+dotnet ef migrations add <Name> --project src/Crawler.Repositories --startup-project src/Crawler.Api --output-dir Migrations
+```
