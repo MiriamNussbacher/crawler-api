@@ -8,6 +8,11 @@ services:
       - "1433:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b > /dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
 
   kafka:
     image: apache/kafka:latest
@@ -55,6 +60,38 @@ services:
       - "8081:80"   # web UI: http://localhost:8081
     volumes:
       - seq-data:/data
+
+  crawler-migrator:
+    build:
+      context: .
+      dockerfile: src/Crawler.Api/Dockerfile
+      target: migrator
+    environment:
+      ConnectionStrings__CrawlerDb: "Server=sqlserver,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" # local development only
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+
+  crawler-api:
+    build:
+      context: .
+      dockerfile: src/Crawler.Api/Dockerfile
+      target: api
+    ports:
+      - "8080:8080" # http://localhost:8080/swagger
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__CrawlerDb: "Server=sqlserver,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" # local development only
+      Kafka__BootstrapServers: kafka:29092
+      Serilog__WriteTo__2__Args__serverUrl: http://seq:5341
+    depends_on:
+      crawler-migrator:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      seq:
+        condition: service_started
 
 volumes:
   sqlserver-data:

@@ -1,10 +1,10 @@
-using Crawler.Dtos;
+﻿using Crawler.Dtos;
 
 namespace Crawler.Services;
 
 public interface ICrawlJobService
 {
-    Task<CreateCrawlJobResponse> CreateAsync(CreateCrawlJobRequest request, CancellationToken cancellationToken);
+    Task<CreateCrawlJobResponse> CreateAsync(CreateCrawlJobRequest request);
 
     Task<CrawlJobResponse?> GetByJobIdAsync(Guid jobId, CancellationToken cancellationToken);
 

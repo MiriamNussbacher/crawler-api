@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+**/logs/
+**/*.user
+.git/
+.vs/
+.claude/
+tests/
+*.md
+docker-compose.yml

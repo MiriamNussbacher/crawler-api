@@ -1,4 +1,4 @@
-using Crawler.Domain;
+﻿using Crawler.Domain;
 using Crawler.Domain.Messages;
 using Crawler.Dtos;
 using Crawler.Repositories;
@@ -40,7 +40,7 @@ public class CrawlJobServiceTests
     {
         var request = new CreateCrawlJobRequest("https://example.com/docs#intro", 4);
 
-        var response = await _service.CreateAsync(request, TestContext.Current.CancellationToken);
+        var response = await _service.CreateAsync(request);
 
         _publisher.Verify(publisher => publisher.PublishAsync(
             new CrawlJobRequested(response.JobId, "https://example.com/docs", 4, Now.UtcDateTime),
@@ -56,7 +56,7 @@ public class CrawlJobServiceTests
         var request = new CreateCrawlJobRequest("https://example.com");
 
         await Assert.ThrowsAsync<MessagePublishException>(
-            () => _service.CreateAsync(request, TestContext.Current.CancellationToken));
+            () => _service.CreateAsync(request));
 
         Assert.NotNull(_savedJob);
         Assert.Equal(JobStatus.Failed, _savedJob.Status);
@@ -66,11 +66,38 @@ public class CrawlJobServiceTests
     }
 
     [Fact]
+    public async Task CreateAsync_PublishAndStatusUpdateFail_RethrowsPublishException()
+    {
+        _publisher
+            .Setup(publisher => publisher.PublishAsync(It.IsAny<CrawlJobRequested>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MessagePublishException("Kafka is down.", new InvalidOperationException()));
+        _repository
+            .Setup(repository => repository.UpdateAsync(It.IsAny<CrawlJob>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Database is down."));
+        var request = new CreateCrawlJobRequest("https://example.com");
+
+        await Assert.ThrowsAsync<MessagePublishException>(
+            () => _service.CreateAsync(request));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ValidRequest_SavesAndPublishesWithoutCancellation()
+    {
+        var request = new CreateCrawlJobRequest("https://example.com");
+
+        await _service.CreateAsync(request);
+
+        _repository.Verify(repository => repository.AddAsync(It.IsAny<CrawlJob>(), CancellationToken.None), Times.Once);
+        _publisher.Verify(publisher => publisher.PublishAsync(
+            It.IsAny<CrawlJobRequested>(), CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
     public async Task CreateAsync_ValidRequest_SavesPendingJob()
     {
         var request = new CreateCrawlJobRequest("https://example.com", 3);
 
-        var response = await _service.CreateAsync(request, TestContext.Current.CancellationToken);
+        var response = await _service.CreateAsync(request);
 
         Assert.NotNull(_savedJob);
         Assert.Equal(JobStatus.Pending, _savedJob.Status);
@@ -85,7 +112,7 @@ public class CrawlJobServiceTests
     {
         var request = new CreateCrawlJobRequest("https://Example.com/docs?x=1#intro");
 
-        await _service.CreateAsync(request, TestContext.Current.CancellationToken);
+        await _service.CreateAsync(request);
 
         Assert.NotNull(_savedJob);
         Assert.Equal("https://example.com/docs?x=1", _savedJob.Url);
@@ -97,7 +124,7 @@ public class CrawlJobServiceTests
     {
         var request = new CreateCrawlJobRequest("https://example.com");
 
-        await _service.CreateAsync(request, TestContext.Current.CancellationToken);
+        await _service.CreateAsync(request);
 
         Assert.NotNull(_savedJob);
         Assert.Equal(CreateCrawlJobRequest.DefaultMaxDepth, _savedJob.MaxDepth);
