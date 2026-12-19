@@ -93,6 +93,32 @@ services:
       seq:
         condition: service_started
 
+  crawler-worker:
+    build:
+      context: ../crawler-worker # sibling repo; its Dockerfile builds the worker
+    ports:
+      - "8082:8080" # http://localhost:8082/health
+    environment:
+      ConnectionStrings__CrawlerDb: "Server=sqlserver,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" # local development only
+      Kafka__BootstrapServers: kafka:29092
+      Serilog__WriteTo__2__Args__serverUrl: http://seq:5341
+    depends_on:
+      crawler-migrator:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      seq:
+        condition: service_started
+
+  crawler-web:
+    build:
+      context: ../crawler-web # sibling repo; nginx serves the React build and proxies /api to crawler-api
+    ports:
+      - "3000:8080" # http://localhost:3000
+    depends_on:
+      crawler-api:
+        condition: service_started
+
 volumes:
   sqlserver-data:
   seq-data:

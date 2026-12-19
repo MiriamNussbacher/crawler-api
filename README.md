@@ -6,105 +6,75 @@ See [SPEC.md](SPEC.md) for what is built and [PLAN.md](PLAN.md) for how.
 
 ## Prerequisites
 
-- Docker Desktop
-- .NET 10 SDK (only to run the API outside Docker, run the tests, or add migrations)
+- Docker Desktop (running)
 - Node.js 20+ (for the React UI)
+- .NET 10 SDK (optional: only to run the tests or to run a service outside Docker)
 
-## How to run
+## Quick Start (Recommended)
 
-All commands run from the repository root.
+### 1. Clone the three repositories into the same parent folder
 
-### Option A: everything in Docker
+```bash
+git clone https://github.com/MiriamNussbacher/crawler-api.git
+git clone https://github.com/MiriamNussbacher/crawler-worker.git
+git clone https://github.com/MiriamNussbacher/crawler-web.git
+```
 
-```powershell
+Keep the default folder names: `docker-compose.yml` builds the worker from `../crawler-worker` and the UI from `../crawler-web`.
+
+### 2. Start the backend
+
+```bash
+cd crawler-api
 docker compose up -d --build
 ```
 
-| Service | Port | Notes |
-|---------|------|-------|
-| SQL Server 2022 (Developer edition) | `localhost,1433` | user `sa`, password `Crawler_Dev_Pa55!` |
-| Kafka (KRaft, single node) | `localhost:9092` (host), `kafka:29092` (containers) | topic auto-creation is off |
-| kafka-init (one-shot) | | creates `crawl-jobs.requested` and `crawl-jobs.requested.dlt` (3 partitions each), then exits |
-| crawler-migrator (one-shot) | | waits for SQL Server, applies the EF Core migrations (migrations bundle), then exits |
-| crawler-api | http://localhost:8080 | Swagger: http://localhost:8080/swagger; starts after the migrator and kafka-init finish |
-| Seq (log viewer) | UI: http://localhost:8081, ingestion: 5341 | |
+The first build takes a few minutes. Compose handles the startup order: SQL Server and Kafka first, then two one-shot jobs (database migrations and Kafka topic creation), then the API and the Worker. Check with `docker compose ps -a`: `crawler-migrator` and `kafka-init` show `Exited (0)` and the rest are `Up`.
 
-The SA password and the connection strings in `docker-compose.yml` are **local development values only**. Never use them outside your machine.
+| Service | URL / port |
+|---------|------------|
+| Crawler API | http://localhost:8080 (Swagger: `/swagger`, health: `/health`) |
+| Crawler Worker | http://localhost:8082/health |
+| Seq (logs) | http://localhost:8081 |
+| SQL Server | `localhost,1433` (user `sa`, password `Crawler_Dev_Pa55!`, database `Crawler`) |
+| Kafka | `localhost:9092` (inside Docker: `kafka:29092`) |
+| React UI (production build) | http://localhost:3000 |
 
-The API image is built from [src/Crawler.Api/Dockerfile](src/Crawler.Api/Dockerfile). It is a multi-stage build: the SDK image publishes the API, and the runtime image runs it as a non-root user. The `migrator` stage of the same file builds the migrations bundle.
+The SA password and connection strings in `docker-compose.yml` are **local development values only**.
 
-### Option B: infrastructure in Docker, API on the host
+### 3. Run the React UI
 
-This is the fastest debugging loop.
+In `crawler-web`, create a file named `.env` with this single line (it points the dev server's `/api` proxy at the API in Docker):
 
-1. Start everything except the API:
-
-   ```powershell
-   docker compose up -d sqlserver kafka kafka-init seq
-   ```
-
-2. Configure the connection string with user-secrets. They live in your user profile, outside the repository:
-
-   ```powershell
-   dotnet user-secrets set "ConnectionStrings:CrawlerDb" "Server=localhost,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" --project src/Crawler.Api
-   ```
-
-3. Create the database. The schema is code-first, with migrations in `src/Crawler.Repositories/Migrations`:
-
-   ```powershell
-   dotnet tool restore
-   dotnet ef database update --project src/Crawler.Repositories --startup-project src/Crawler.Api
-   ```
-
-4. Run the API:
-
-   ```powershell
-   dotnet run --project src/Crawler.Api --launch-profile http
-   ```
-
-   Swagger UI: http://localhost:5016/swagger. OpenAPI document: http://localhost:5016/openapi/v1.json. Sample requests: `src/Crawler.Api/Crawler.Api.http`.
-
-To see the messages the API publishes:
-
-```powershell
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:29092 --topic crawl-jobs.requested --from-beginning --property print.key=true
+```
+API_PROXY_TARGET=http://localhost:8080
 ```
 
-### Run the React UI
+Then:
 
-The UI is in a sibling repository, `../AltevaRCM.Web` (React + Vite + TypeScript). Start the API first, with option A or B.
-
-```powershell
-cd ../AltevaRCM.Web
+```bash
+cd ../crawler-web
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173. In development, the Vite dev server proxies `/api/*` to the API, so no CORS setup is needed. The proxy target is `http://localhost:5016` (option B) by default. If the API runs in Docker (option A), point the proxy at port 8080:
+Open http://localhost:5173, start a crawl (for example `https://example.com`, max depth 1) and watch it go `Pending` → `Running` → `Completed`. Then open its page tree and the history page. The compose stack also serves the same UI as a production build at http://localhost:3000.
 
-```powershell
-$env:API_PROXY_TARGET = "http://localhost:8080"; npm run dev
+### 4. Run the tests
+
+```bash
+cd ../crawler-api && dotnet test Crawler.slnx
+cd ../crawler-worker && dotnet test Crawler.Worker.slnx
 ```
 
-You can also put `API_PROXY_TARGET=http://localhost:8080` in `../AltevaRCM.Web/.env` (see its `.env.example`). `npm run build` type-checks and builds the UI into `dist/`.
+### Stop
 
-**CORS:** the API also accepts direct browser calls from the origins in `Cors:AllowedOrigins`. In Development (`dotnet run` and the compose `crawler-api`) that is `http://localhost:5173`. In other environments the list is empty, so cross-origin calls are blocked. To skip the proxy, set `VITE_API_BASE_URL=http://localhost:5016` (or `:8080`) in the UI's `.env`. To allow another origin, add it to `Cors:AllowedOrigins` in `appsettings.{Environment}.json` or with an environment variable such as `Cors__AllowedOrigins__0`.
-
-### Run the tests
-
-```powershell
-dotnet test Crawler.slnx
+```bash
+docker compose down      # stop; data is kept
+docker compose down -v   # stop and delete the database and Seq data
 ```
 
-Unit tests live in `tests/Crawler.Tests` (xUnit v3, Moq). They need no database or Docker.
-
-### Add a migration
-
-After changing the model:
-
-```powershell
-dotnet ef migrations add <Name> --project src/Crawler.Repositories --startup-project src/Crawler.Api --output-dir Migrations
-```
+**Troubleshooting:** if `docker compose up` hangs on `kafka-init`, run `docker compose restart kafka`, wait until `docker compose ps` shows it `(healthy)`, then run `docker compose up -d` again. If a port is in use, change the left-hand side of its `ports` entry in `docker-compose.yml`.
 
 ## Endpoints
 
@@ -185,3 +155,41 @@ curl.exe -X QUERY http://localhost:8080/api/crawl-jobs -H "Content-Type: applica
 - **Safety limit semantics:** `MaxPagesPerJob` (default 200) caps total HTTP fetches per job (including non-HTML responses and failed requests) to bound network time and resources.
 - **Outgoing link counting:** `DomainLinkRatio` counts unique normalized outgoing URLs per page (matching the `Edges` table) rather than every raw `<a>` tag.
 - **Crawler politeness:** Does not currently parse `robots.txt` or enforce per-domain rate limiting.
+
+## Local Development (Optional)
+
+### Run the API on the host
+
+1. Start the infrastructure only: `docker compose up -d sqlserver kafka kafka-init seq`
+2. Store the connection string in user-secrets (kept in your user profile, outside the repository):
+
+   ```bash
+   dotnet user-secrets set "ConnectionStrings:CrawlerDb" "Server=localhost,1433;Database=Crawler;User Id=sa;Password=Crawler_Dev_Pa55!;TrustServerCertificate=True" --project src/Crawler.Api
+   ```
+
+3. Create the database: `dotnet tool restore`, then `dotnet ef database update --project src/Crawler.Repositories --startup-project src/Crawler.Api`
+4. Run: `dotnet run --project src/Crawler.Api --launch-profile http`. Swagger is at http://localhost:5016/swagger, and sample requests are in `src/Crawler.Api/Crawler.Api.http`.
+
+The UI dev server proxies to `http://localhost:5016` by default, so leave `API_PROXY_TARGET` out of `../crawler-web/.env` in this mode.
+
+### Add a migration
+
+```bash
+dotnet ef migrations add <Name> --project src/Crawler.Repositories --startup-project src/Crawler.Api --output-dir Migrations
+```
+
+### Watch the Kafka messages
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:29092 --topic crawl-jobs.requested --from-beginning --property print.key=true
+```
+
+### Images
+
+- API and migrator: [src/Crawler.Api/Dockerfile](src/Crawler.Api/Dockerfile). This multi-stage build runs as a non-root user, and its `migrator` stage builds the EF Core migrations bundle.
+- Worker: `../crawler-worker/Dockerfile`.
+- UI: `../crawler-web/Dockerfile`. Node builds the UI, and nginx serves it and proxies `/api` to `crawler-api`.
+
+### CORS
+
+The UI calls the API through a proxy (the Vite dev server or nginx), so CORS is not needed. For direct browser calls, the API allows the origins in `Cors:AllowedOrigins`. In Development that is `http://localhost:5173`; in other environments the list is empty. Add an origin in `appsettings.{Environment}.json` or with an environment variable such as `Cors__AllowedOrigins__0`.
