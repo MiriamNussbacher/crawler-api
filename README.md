@@ -7,8 +7,8 @@ See [SPEC.md](SPEC.md) for what is built and [PLAN.md](PLAN.md) for how.
 ## Prerequisites
 
 - Docker Desktop (running)
-- Node.js 20+ (for the React UI)
-- .NET 10 SDK (optional: only to run the tests or to run a service outside Docker)
+- Git
+- Optional: .NET 10 SDK (to run the tests) and Node.js 20+ (only for the UI dev server, see [Local Development](#local-development-optional))
 
 ## Quick Start (Recommended)
 
@@ -22,49 +22,42 @@ git clone https://github.com/MiriamNussbacher/crawler-web.git
 
 Keep the default folder names: `docker-compose.yml` builds the worker from `../crawler-worker` and the UI from `../crawler-web`.
 
-### 2. Start the backend
+### 2. Build and start everything (API, Worker, UI)
 
 ```bash
 cd crawler-api
 docker compose up -d --build
 ```
 
-The first build takes a few minutes. Compose handles the startup order: SQL Server and Kafka first, then two one-shot jobs (database migrations and Kafka topic creation), then the API and the Worker. Check with `docker compose ps -a`: `crawler-migrator` and `kafka-init` show `Exited (0)` and the rest are `Up`.
+The first build takes a few minutes. Compose handles the startup order: SQL Server and Kafka first, then two one-shot jobs (database migrations and Kafka topic creation), then the API, the Worker and the UI. Check with `docker compose ps -a`: `crawler-migrator` and `kafka-init` show `Exited (0)` and the rest are `Up`.
+
+### 3. Open the UI
+
+Open **http://localhost:3000**.
+
+1. Start a crawl, for example `https://quotes.toscrape.com` (a site made for crawler testing) with max depth 1.
+2. Watch the status go `Pending` → `Running` → `Completed` while the page count grows.
+3. Open the job to see its page tree, with the domain link ratio for each page.
+4. The History page lists all jobs, with filters and paging.
 
 | Service | URL / port |
 |---------|------------|
+| React UI | **http://localhost:3000** |
 | Crawler API | http://localhost:8080 (Swagger: `/swagger`, health: `/health`) |
 | Crawler Worker | http://localhost:8082/health |
-| Seq (logs) | http://localhost:8081 |
+| Seq (logs of the API and the Worker) | http://localhost:8081 |
 | SQL Server | `localhost,1433` (user `sa`, password `Crawler_Dev_Pa55!`, database `Crawler`) |
 | Kafka | `localhost:9092` (inside Docker: `kafka:29092`) |
-| React UI (production build) | http://localhost:3000 |
 
 The SA password and connection strings in `docker-compose.yml` are **local development values only**.
 
-### 3. Run the React UI
+### 4. Run the tests (optional, needs the .NET 10 SDK)
 
-In `crawler-web`, create a file named `.env` with this single line (it points the dev server's `/api` proxy at the API in Docker):
-
-```
-API_PROXY_TARGET=http://localhost:8080
-```
-
-Then:
+From the parent folder:
 
 ```bash
-cd ../crawler-web
-npm install
-npm run dev
-```
-
-Open http://localhost:5173, start a crawl (for example `https://example.com`, max depth 1) and watch it go `Pending` → `Running` → `Completed`. Then open its page tree and the history page. The compose stack also serves the same UI as a production build at http://localhost:3000.
-
-### 4. Run the tests
-
-```bash
-cd ../crawler-api && dotnet test Crawler.slnx
-cd ../crawler-worker && dotnet test Crawler.Worker.slnx
+cd crawler-api && dotnet test Crawler.slnx && cd ..
+cd crawler-worker && dotnet test Crawler.Worker.slnx && cd ..
 ```
 
 ### Stop
@@ -74,7 +67,10 @@ docker compose down      # stop; data is kept
 docker compose down -v   # stop and delete the database and Seq data
 ```
 
-**Troubleshooting:** if `docker compose up` hangs on `kafka-init`, run `docker compose restart kafka`, wait until `docker compose ps` shows it `(healthy)`, then run `docker compose up -d` again. If a port is in use, change the left-hand side of its `ports` entry in `docker-compose.yml`.
+**Troubleshooting:**
+- If `docker compose up` hangs on `kafka-init`: run `docker compose restart kafka`, wait until `docker compose ps` shows it `(healthy)`, then run `docker compose up -d` again.
+- If a port (1433, 9092, 8080, 8081, 8082 or 3000) is in use: change the left-hand side of its `ports` entry in `docker-compose.yml`.
+- If a crawl fails with `Name or service not known`: the worker could not resolve that host from your network. Try another site, such as `https://quotes.toscrape.com`.
 
 ## Endpoints
 
@@ -170,7 +166,17 @@ curl.exe -X QUERY http://localhost:8080/api/crawl-jobs -H "Content-Type: applica
 3. Create the database: `dotnet tool restore`, then `dotnet ef database update --project src/Crawler.Repositories --startup-project src/Crawler.Api`
 4. Run: `dotnet run --project src/Crawler.Api --launch-profile http`. Swagger is at http://localhost:5016/swagger, and sample requests are in `src/Crawler.Api/Crawler.Api.http`.
 
-The UI dev server proxies to `http://localhost:5016` by default, so leave `API_PROXY_TARGET` out of `../crawler-web/.env` in this mode.
+### Run the UI dev server (hot reload)
+
+Needs Node.js 20+. The Docker UI on port 3000 is enough to review the system; use this only to change the UI.
+
+```bash
+cd ../crawler-web
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The dev server proxies `/api/*` to `http://localhost:5016` (the API on the host, see above). To use the API in Docker instead, create `../crawler-web/.env` with the single line `API_PROXY_TARGET=http://localhost:8080`.
 
 ### Add a migration
 
