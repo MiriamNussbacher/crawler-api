@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Crawler.Api/Crawler.Api.csproj" />
+    <Project Path="src/Crawler.Domain/Crawler.Domain.csproj" />
+    <Project Path="src/Crawler.Dtos/Crawler.Dtos.csproj" />
+    <Project Path="src/Crawler.Repositories/Crawler.Repositories.csproj" />
+    <Project Path="src/Crawler.Services/Crawler.Services.csproj" />
+  </Folder>
+</Solution>

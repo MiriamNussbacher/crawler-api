@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Crawler.Repositories\Crawler.Repositories.csproj" />
+    <ProjectReference Include="..\Crawler.Dtos\Crawler.Dtos.csproj" />
+    <ProjectReference Include="..\Crawler.Domain\Crawler.Domain.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,14 @@
+services:
+  seq:
+    image: datalust/seq:latest
+    environment:
+      ACCEPT_EULA: "Y"
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "true"
+    ports:
+      - "5341:5341" # log ingestion (Serilog sends here)
+      - "8081:80"   # web UI: http://localhost:8081
+    volumes:
+      - seq-data:/data
+
+volumes:
+  seq-data:
