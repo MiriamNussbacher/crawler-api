@@ -57,6 +57,14 @@ dotnet run --project src/Crawler.Api --launch-profile http
 - OpenAPI document: http://localhost:5016/openapi/v1.json
 - Sample requests: `src/Crawler.Api/Crawler.Api.http`
 
+### 5. Run the tests
+
+```powershell
+dotnet test Crawler.slnx
+```
+
+Unit tests live in `tests/Crawler.Tests` (xUnit v3, Moq). They need no database or Docker.
+
 ### Adding a migration
 
 To add a migration after changing the model:

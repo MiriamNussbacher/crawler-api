@@ -6,4 +6,7 @@
     <Project Path="src/Crawler.Repositories/Crawler.Repositories.csproj" />
     <Project Path="src/Crawler.Services/Crawler.Services.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Crawler.Tests/Crawler.Tests.csproj" />
+  </Folder>
 </Solution>

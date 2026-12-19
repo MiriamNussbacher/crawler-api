@@ -8,14 +8,14 @@ The Crawl API's job-creation path, end to end: validate the request, save a `Pen
 
 ## Solution structure
 
-One project per layer, plus a dependency-free Domain project that the Worker will share later.
+One project per layer, plus a dependency-free Domain project. The Worker lives in its own repo, `../AltevaRCM.Worker`.
 
 ```
 Crawler.slnx
 src/
   Crawler.Domain/        CrawlJob, Page, Edge, JobStatus, Messages/CrawlJobRequested   (no deps)
   Crawler.Dtos/          CreateCrawlJobRequest, CreateCrawlJobResponse,
-                         CrawlJobResponse, Validation/AbsoluteHttpUrlAttribute
+                         CrawlJobResponse, Validation/CrawlableUrlAttribute
   Crawler.Repositories/  CrawlerDbContext, Configurations/ (CrawlJob, Page, Edge),
                          ICrawlJobRepository, CrawlJobRepository, Migrations/
   Crawler.Services/      ICrawlJobService, CrawlJobService,
@@ -23,7 +23,8 @@ src/
                          JobEnqueueFailedException
   Crawler.Api/           Controllers/CrawlJobsController, GlobalExceptionHandler,
                          Program.cs, appsettings*.json, Crawler.Api.http
-  Crawler.Worker/        (later; references Domain + Repositories)
+tests/
+  Crawler.Tests/         Dtos/Validation/CrawlableUrlAttributeTests, Services/CrawlJobServiceTests
 ```
 
 - References: Api → Services, Dtos · Services → Repositories, Dtos, Domain · Repositories → Domain.
@@ -87,7 +88,14 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 
 - `POST /api/crawl-jobs` with body `{ url, maxDepth? }` returns `201` + `Location: /api/crawl-jobs/{jobId}` + `{ jobId }`. Errors: `400` ValidationProblemDetails, `503` ProblemDetails when Kafka is unavailable.
 - `GET /api/crawl-jobs/{jobId:guid}` returns `200` with `{ jobId, url, maxDepth, status, createdAt, startedAt, completedAt, failureReason }`. Error: `404` ProblemDetails.
-- Validation: `url` required, absolute http/https, at most 2048 chars; `maxDepth` 0–10, default 2.
+- Validation (`[CrawlableUrl]` + Data Annotations):
+  - `url` is required and absolute http/https, with no credentials;
+  - its host must be public: not `localhost` and not a loopback, private, link-local, CGNAT or `0.0.0.0` IP literal (SSRF); the worker re-checks after DNS resolution;
+  - the normalized URL (fragment stripped) is at most 2048 chars;
+  - `maxDepth` is 0–10; `null` or missing means 2;
+  - JSON numbers are strict.
+- 404/405 responses without a body are returned as `ProblemDetails` (`UseStatusCodePages`).
+- Swagger UI (Swashbuckle) at `/swagger` over the built-in `/openapi/v1.json`, in Development only. Swagger doesn't list the validation limits (positional records; by choice).
 
 ### Create flow (`CrawlJobService.CreateAsync`)
 
@@ -134,17 +142,19 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 ## Tasks
 
 - [x] Plan step 1 (this document)
-- [ ] Docs: CLAUDE.md .NET 11 → 10; SPEC.md broker = Kafka, routes, `maxDepth` 0–10, move technical questions here
-- [ ] Delete `AltevaCrm/` template; add `.gitignore` (bin/obj/.vs/.env)
-- [x] Solution `Crawler.slnx` + 5 projects (net10.0) + references
-- [ ] NuGet packages
-- [ ] docker-compose: SQL Server, Kafka (KRaft), kafka-init topic; `.env.example`
-- [ ] Domain: `CrawlJob`, `JobStatus`, `CrawlJobRequested`
-- [ ] Repositories: DbContext, fluent config, repository, initial migration
-- [ ] Services: `CrawlJobService`, `KafkaMessagePublisher`, `KafkaOptions`, `JobEnqueueFailedException`
-- [ ] Api: Serilog + Seq, `GlobalExceptionHandler`, `CrawlJobsController` (POST + GET by id), `.http` file
-- [ ] Verify (see below)
-- [ ] Next steps: Worker, pages/edges, tree, history, health, tests, README
+- [x] Docs: CLAUDE.md .NET 10; SPEC.md broker = Kafka, routes, `maxDepth` 0–10
+- [x] Delete `AltevaCrm/` template; add `.gitignore`; git init
+- [x] Solution `Crawler.slnx` + 5 projects (net10.0) + references + packages
+- [x] docker-compose: SQL Server (local dev password, no `.env`), Seq
+- [x] Domain: `CrawlJob`, `Page`, `Edge`, `JobStatus`
+- [x] Repositories: DbContext, fluent config, `CrawlJobRepository`, migrations `InitialCreate` + `AddPagesAndEdges`
+- [x] Services: `CrawlJobService` (create + get, without Kafka)
+- [x] Api: Serilog + Seq, `GlobalExceptionHandler`, `CrawlJobsController` (POST + GET by id), `.http` file, Swagger UI
+- [x] Validation hardening (SSRF, credentials, normalized length, strict numbers, ProblemDetails for 404/405)
+- [x] Tests: `tests/Crawler.Tests` (validation + service)
+- [ ] Kafka: compose `kafka` + `kafka-init`, `CrawlJobRequested`, `KafkaMessagePublisher`, `KafkaOptions`, `JobEnqueueFailedException` → 503
+- [ ] Verify Kafka (see below)
+- [ ] Next steps: tree, history, health, API integration tests, README sections, worker in compose
 
 ## Verification (current step)
 
@@ -161,7 +171,7 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 ## Open questions
 
 - Outbox pattern instead of save-then-publish (next, if time allows).
-- Tests for the create flow (skipped in this step).
+- Tests: `tests/Crawler.Tests` (single project, xUnit v3 3.2.2 + Moq) covers `CrawlableUrlAttribute` and `CrawlJobService`. API integration tests (`WebApplicationFactory`) are not written yet. When they are, they'll use Testcontainers SQL Server (no EF InMemory).
 - Worker: built in the separate repo `../AltevaRCM.Worker` (its own PLAN.md and agent prompt in `docs/agent-prompt.md`). This repo owns the DB schema (the worker maps the tables and never adds migrations) and the shared `docker-compose.yml`. Later this repo's compose builds the worker from `../AltevaRCM.Worker`, and `kafka-init` creates the worker's DLQ/retry topics. The message contract is duplicated in both repos; the JSON is the contract.
 - History endpoint: `QUERY` vs `GET`; filters and ordering whitelist.
 - Cancel job, CI pipeline, SSE: in or out of scope.
