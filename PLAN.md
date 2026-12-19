@@ -162,6 +162,6 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 
 - Outbox pattern instead of save-then-publish (next, if time allows).
 - Tests for the create flow (skipped in this step).
-- Worker design: pages/edges tables, idempotency, retries, DLQ, health endpoint.
+- Worker: built in the separate repo `../AltevaRCM.Worker` (its own PLAN.md and agent prompt in `docs/agent-prompt.md`). This repo owns the DB schema (the worker maps the tables and never adds migrations) and the shared `docker-compose.yml`. Later this repo's compose builds the worker from `../AltevaRCM.Worker`, and `kafka-init` creates the worker's DLQ/retry topics. The message contract is duplicated in both repos; the JSON is the contract.
 - History endpoint: `QUERY` vs `GET`; filters and ordering whitelist.
 - Cancel job, CI pipeline, SSE: in or out of scope.

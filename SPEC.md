@@ -11,8 +11,8 @@ A job-based web crawler. A user submits a URL; the job is processed asynchronous
 | Part | Responsibility |
 |------|----------------|
 | Crawl API (Service A, orchestrator) | Create jobs; serve job status, results (tree) and history to the UI |
-| Crawl Worker (Service B) | Fetch pages, parse links, compute metrics; update job progress/state |
-| Message broker | RabbitMQ or Kafka *(decision pending)*; local setup via Docker Compose |
+| Crawl Worker (Service B) | Fetch pages, parse links, compute metrics; update job progress/state. Lives in a separate repo (`AltevaRCM.Worker`). |
+| Message broker | Kafka; local setup via Docker Compose (in the API repo) |
 | SQL database | Persists jobs, pages and edges |
 | React UI | Start Crawl, Job Details, History screens |
 
@@ -26,12 +26,12 @@ A job-based web crawler. A user submits a URL; the job is processed asynchronous
 
 ## Endpoints
 
-Routes are ours to define (the assignment leaves them open). *Routes: decision pending.*
+Routes are ours to define (the assignment leaves them open). The remaining TBD routes are decided when they are built.
 
 | Method | Route | Purpose | Success | Errors |
 |--------|-------|---------|---------|--------|
-| POST | TBD | Create job. Body `{ url, maxDepth? }` → `{ jobId }` | 201 + `Location` | 400 |
-| GET | TBD | Job status and summary (incl. progress) | 200 | 404 |
+| POST | `/api/crawl-jobs` | Create job. Body `{ url, maxDepth? }` → `{ jobId }`. `url` absolute http/https; `maxDepth` 0–10, default 2 | 201 + `Location` | 400 |
+| GET | `/api/crawl-jobs/{jobId}` | Job status and summary (incl. progress) | 200 | 404 |
 | GET | TBD | Hierarchical tree result | 200 | 404 |
 | GET/QUERY | TBD | Job history: paginated, most recent first | 200 | 400 |
 | GET | TBD | Health: API | 200 | 503 |
@@ -92,7 +92,6 @@ Routes are ours to define (the assignment leaves them open). *Routes: decision p
 
 ## Open questions (spec-level)
 
-- Message broker: RabbitMQ or Kafka.
 - Cancel job (optional): include or cut.
 - Which links are followed: same-domain only, or external too.
 - What counts as "within the starting domain" (exact host vs. `www.` / subdomains).

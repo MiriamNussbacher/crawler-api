@@ -47,6 +47,18 @@ dotnet tool restore
 dotnet ef database update --project src/Crawler.Repositories --startup-project src/Crawler.Api
 ```
 
+### 4. Run the API
+
+```powershell
+dotnet run --project src/Crawler.Api --launch-profile http
+```
+
+- Swagger UI (Development only): http://localhost:5016/swagger
+- OpenAPI document: http://localhost:5016/openapi/v1.json
+- Sample requests: `src/Crawler.Api/Crawler.Api.http`
+
+### Adding a migration
+
 To add a migration after changing the model:
 
 ```powershell

@@ -10,7 +10,7 @@ C# / ASP.NET Core REST API .
 
 ## Stack
 
-- ASP.NET Core Web API, REST (controllers), .net 11.
+- ASP.NET Core Web API, REST (controllers), .NET 10.
 - Entity Framework Core for all database access.
 - Configuration in `appsettings.json` / `appsettings.{Environment}.json`, bound with the Options pattern. No secrets committed.
 

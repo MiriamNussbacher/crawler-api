@@ -1,6 +1,36 @@
 @Crawler.Api_HostAddress = http://localhost:5016
 
-GET {{Crawler.Api_HostAddress}}/weatherforecast/
+### Create a crawl job
+# @name createJob
+POST {{Crawler.Api_HostAddress}}/api/crawl-jobs
+Content-Type: application/json
+
+{
+  "url": "https://example.com",
+  "maxDepth": 2
+}
+
+### Get the created job
+GET {{Crawler.Api_HostAddress}}/api/crawl-jobs/{{createJob.response.body.$.jobId}}
 Accept: application/json
 
-###
+### Invalid: not http/https, maxDepth out of range -> 400
+POST {{Crawler.Api_HostAddress}}/api/crawl-jobs
+Content-Type: application/json
+
+{
+  "url": "ftp://example.com",
+  "maxDepth": 11
+}
+
+### Internal host (SSRF) and credentials -> 400
+POST {{Crawler.Api_HostAddress}}/api/crawl-jobs
+Content-Type: application/json
+
+{
+  "url": "http://user:secret@169.254.169.254/latest/meta-data"
+}
+
+### Unknown job -> 404
+GET {{Crawler.Api_HostAddress}}/api/crawl-jobs/00000000-0000-0000-0000-000000000000
+Accept: application/json
