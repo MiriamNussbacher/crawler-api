@@ -46,6 +46,61 @@ public class CrawlJobService(
         return job is null ? null : ToResponse(job);
     }
 
+    public async Task<PagedResponse<CrawlJobResponse>> ListAsync(CrawlJobQuery query, CancellationToken cancellationToken)
+    {
+        var criteria = new CrawlJobListCriteria(
+            Skip: (query.Page - 1) * query.PageSize,
+            Take: query.PageSize,
+            query.Status,
+            UrlContains: query.Url?.Trim(),
+            CreatedFrom: ToUtc(query.CreatedFrom),
+            CreatedTo: ToUtc(query.CreatedTo),
+            query.OrderBy,
+            Descending: query.Desc);
+
+        var result = await repository.ListAsync(criteria, cancellationToken);
+
+        return new PagedResponse<CrawlJobResponse>(
+            result.Items.Select(ToResponse).ToList(),
+            query.Page,
+            query.PageSize,
+            result.TotalCount);
+    }
+
+    public async Task<CrawlJobTreeResponse?> GetTreeAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var job = await repository.GetByJobIdAsync(jobId, cancellationToken);
+        if (job is null)
+        {
+            return null;
+        }
+
+        var pages = await repository.GetPagesAsync(job.Id, cancellationToken);
+        var edges = await repository.GetEdgesAsync(job.Id, cancellationToken);
+
+        return new CrawlJobTreeResponse(job.JobId, job.Status.ToString(), CrawlTreeBuilder.Build(pages, edges));
+    }
+
+    public async Task<CancelCrawlJobResult> CancelAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var canceledAt = timeProvider.GetUtcNow().UtcDateTime;
+
+        if (await repository.TryCancelAsync(jobId, canceledAt, cancellationToken))
+        {
+            logger.LogInformation("Crawl job {JobId} canceled", jobId);
+            return CancelCrawlJobResult.Canceled;
+        }
+
+        var job = await repository.GetByJobIdAsync(jobId, cancellationToken);
+        if (job is null)
+        {
+            return CancelCrawlJobResult.NotFound;
+        }
+
+        logger.LogWarning("Crawl job {JobId} not canceled because it is already {Status}", jobId, job.Status);
+        return CancelCrawlJobResult.AlreadyFinished;
+    }
+
     private async Task PublishRequestedAsync(CrawlJob job, CancellationToken cancellationToken)
     {
         var message = new CrawlJobRequested(job.JobId, job.Url, job.MaxDepth, job.CreatedAt);
@@ -90,4 +145,11 @@ public class CrawlJobService(
     private static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static DateTime? AsUtc(DateTime? value) => value is null ? null : AsUtc(value.Value);
+
+    private static DateTime? ToUtc(DateTime? value) => value?.Kind switch
+    {
+        null => null,
+        DateTimeKind.Local => value.Value.ToUniversalTime(),
+        _ => AsUtc(value.Value)
+    };
 }

@@ -84,7 +84,7 @@ Unique `(CrawlJobId, UrlHash)`: a URL is stored once per job, even when a messag
 
 Migrations: `InitialCreate`, `AddPagesAndEdges`.
 
-## Endpoints (current step)
+## Endpoints
 
 - `POST /api/crawl-jobs` with body `{ url, maxDepth? }` returns `201` + `Location: /api/crawl-jobs/{jobId}` + `{ jobId }`. Errors: `400` ValidationProblemDetails, `503` ProblemDetails when Kafka is unavailable.
 - `GET /api/crawl-jobs/{jobId:guid}` returns `200` with `{ jobId, url, maxDepth, status, createdAt, startedAt, completedAt, failureReason }`. Error: `404` ProblemDetails.
@@ -96,6 +96,29 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
   - JSON numbers are strict.
 - 404/405 responses without a body are returned as `ProblemDetails` (`UseStatusCodePages`).
 - Swagger UI (Swashbuckle) at `/swagger` over the built-in `/openapi/v1.json`, in Development only. Swagger doesn't list the validation limits (positional records; by choice).
+
+### History, tree, cancel, health
+
+- **History:** `GET /api/crawl-jobs` (`[FromQuery]`) and `QUERY /api/crawl-jobs` (`[AcceptVerbs("QUERY")]`, `[FromBody]`). Both bind the same `CrawlJobQuery` record and call the same service method.
+  - Paging: `page` ≥ 1 (default 1); `pageSize` 1–100 (default 20).
+  - Filters: `status`, `url` (contains), `createdFrom` / `createdTo` (UTC; `createdFrom` ≤ `createdTo` is checked via `IValidatableObject`).
+  - Ordering: `orderBy` ∈ `CrawlJobSortField` (CreatedAt default, CompletedAt, Status, Url), so the enum is the whitelist. `desc` defaults to true. `Id` is the tie-breaker, so paging stays stable.
+  - Response: `PagedResponse<CrawlJobResponse>` `{ items, page, pageSize, totalCount }`.
+  - The service maps the query to `CrawlJobListCriteria` (Repositories stays independent of Dtos). The repository applies `Where` → `CountAsync` → `OrderBy` → `Skip/Take`, all in SQL.
+  - Enums in JSON are strings only (`JsonStringEnumConverter(allowIntegerValues: false)`).
+  - OpenAPI 3.1 has no `query` operation, so Swagger shows only GET. QUERY is tested with curl / the `.http` file.
+- **Tree:** `GET /api/crawl-jobs/{jobId}/tree` → `{ jobId, status, root }`.
+  - 2 AsNoTracking queries (pages, then edges ordered by `Id`).
+  - `CrawlTreeBuilder` (pure, in Services) walks breadth-first from the depth-0 page. Each page appears once, under the first parent that reaches it, and cycles are ignored.
+  - Uncrawled pages (`CrawledAt` null, e.g. external links) are leaves with `crawled: false`.
+  - The tree is returned while the job runs, as a partial result. `root` is null when there are no pages yet.
+- **Cancel:** `POST /api/crawl-jobs/{jobId}/cancel`.
+  - One atomic `ExecuteUpdateAsync`: `WHERE JobId = @id AND Status IN (Pending, Running)` sets `Status = Canceled` and `CompletedAt`.
+  - 1 row gives 204. 0 rows triggers a lookup: unknown gives 404, already final gives 409 ProblemDetails.
+  - The worker must also update status conditionally, so it never overwrites `Canceled`.
+- **Health:** `GET /health`.
+  - Checks `database` (`AddDbContextCheck`) and `kafka` (`KafkaHealthCheck`: singleton `IAdminClient`, `DescribeClusterAsync` with a 3 s timeout).
+  - Returns JSON `{ status, checks: { name: { status, description } } }`: 200 when Healthy, 503 when Unhealthy.
 
 ### Create flow (`CrawlJobService.CreateAsync`)
 
@@ -159,7 +182,9 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 - [x] Kafka: compose `kafka` (host + internal listeners, auto-create off) + `kafka-init` (`crawl-jobs.requested`, `crawl-jobs.requested.dlt`)
 - [x] `CrawlJobRequested`, `ICrawlJobPublisher`/`KafkaCrawlJobPublisher` (wraps `KafkaException` in `MessagePublishException`), `KafkaOptions` validated on start; publish failure → job `Failed` + 503
 - [x] Verified: message on the topic; Kafka stopped → 503 in ~5 s, job `Failed`, exception logged once
-- [ ] Next steps: tree, history, health, API integration tests, README sections, worker in compose
+- [x] History (GET + QUERY, paging/filter/order whitelist), tree (BFS, partial), cancel (atomic conditional update), `/health` (DB + Kafka); unit tests for the tree builder, list mapping and cancel
+- [x] Verified live: list/filters/ordering, 400s for bad paging/enum/date range, QUERY body, cancel 204/409/404, tree from real SQL rows, `/health` 503 with Kafka stopped
+- [ ] Next steps: API integration tests, README sections (architecture, limitations), worker in compose
 
 ## Verification (current step)
 
@@ -178,5 +203,4 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 - Outbox pattern instead of save-then-publish (next, if time allows).
 - Tests: `tests/Crawler.Tests` (single project, xUnit v3 3.2.2 + Moq) covers `CrawlableUrlAttribute` and `CrawlJobService`. API integration tests (`WebApplicationFactory`) are not written yet. When they are, they'll use Testcontainers SQL Server (no EF InMemory).
 - Worker: built in the separate repo `../AltevaRCM.Worker` (its own PLAN.md and agent prompt in `docs/agent-prompt.md`). This repo owns the DB schema (the worker maps the tables and never adds migrations) and the shared `docker-compose.yml`. Later this repo's compose builds the worker from `../AltevaRCM.Worker`, and `kafka-init` creates the worker's DLQ/retry topics. The message contract is duplicated in both repos; the JSON is the contract.
-- History endpoint: `QUERY` vs `GET`; filters and ordering whitelist.
-- Cancel job, CI pipeline, SSE: in or out of scope.
+- CI pipeline, SSE: in or out of scope.

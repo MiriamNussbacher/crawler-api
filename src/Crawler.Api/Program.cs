@@ -1,9 +1,11 @@
 using System.Text.Json.Serialization;
 using Confluent.Kafka;
 using Crawler.Api;
+using Crawler.Api.HealthChecks;
 using Crawler.Repositories;
 using Crawler.Services;
 using Crawler.Services.Messaging;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -37,6 +39,17 @@ builder.Services.AddSingleton<IProducer<string, string>>(services =>
     }).Build();
 });
 
+builder.Services.AddSingleton<IAdminClient>(services =>
+{
+    var kafkaOptions = services.GetRequiredService<IOptions<KafkaOptions>>().Value;
+
+    return new AdminClientBuilder(new AdminClientConfig { BootstrapServers = kafkaOptions.BootstrapServers }).Build();
+});
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<CrawlerDbContext>("database")
+    .AddCheck<KafkaHealthCheck>("kafka");
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ICrawlJobPublisher, KafkaCrawlJobPublisher>();
 builder.Services.AddScoped<ICrawlJobRepository, CrawlJobRepository>();
@@ -46,7 +59,11 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 builder.Services.AddControllers(options => options.SuppressAsyncSuffixInActionNames = false)
-    .AddJsonOptions(options => options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
+    });
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -64,5 +81,6 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.MapControllers();
+app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = HealthCheckResponseWriter.WriteAsync });
 
 app.Run();

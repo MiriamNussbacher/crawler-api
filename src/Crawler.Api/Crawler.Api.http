@@ -34,3 +34,30 @@ Content-Type: application/json
 ### Unknown job -> 404
 GET {{Crawler.Api_HostAddress}}/api/crawl-jobs/00000000-0000-0000-0000-000000000000
 Accept: application/json
+
+### Tree of the created job (partial while running)
+GET {{Crawler.Api_HostAddress}}/api/crawl-jobs/{{createJob.response.body.$.jobId}}/tree
+Accept: application/json
+
+### History (GET, query string)
+GET {{Crawler.Api_HostAddress}}/api/crawl-jobs?page=1&pageSize=20&status=Pending&url=example&orderBy=CreatedAt&desc=true
+Accept: application/json
+
+### History (QUERY, JSON body)
+QUERY {{Crawler.Api_HostAddress}}/api/crawl-jobs
+Content-Type: application/json
+
+{
+  "page": 1,
+  "pageSize": 20,
+  "status": "Pending",
+  "createdFrom": "2026-12-01T00:00:00Z",
+  "orderBy": "CreatedAt",
+  "desc": true
+}
+
+### Cancel the created job -> 204 (409 if already finished)
+POST {{Crawler.Api_HostAddress}}/api/crawl-jobs/{{createJob.response.body.$.jobId}}/cancel
+
+### Health (database + Kafka)
+GET {{Crawler.Api_HostAddress}}/health
