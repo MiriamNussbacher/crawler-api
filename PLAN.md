@@ -96,6 +96,7 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
   - JSON numbers are strict.
 - 404/405 responses without a body are returned as `ProblemDetails` (`UseStatusCodePages`).
 - Swagger UI (Swashbuckle) at `/swagger` over the built-in `/openapi/v1.json`, in Development only. Swagger doesn't list the validation limits (positional records; by choice).
+- CORS: one default policy built from `CorsSettings.AllowedOrigins` (`"Cors"` section, Options pattern). Methods GET, POST and QUERY, header `Content-Type`, exposes `Location`. The list is empty in `appsettings.json` and holds `http://localhost:5173` (the React UI, `../AltevaRCM.Web`) in Development. `UseCors()` runs after `UseExceptionHandler()`, so error responses carry the CORS headers too.
 
 ### History, tree, cancel, health
 
@@ -200,6 +201,7 @@ Save and publish both use `CancellationToken.None`, and `CreateAsync` takes no t
 - [x] Docker: API Dockerfile (multi-stage, non-root) + migrations-bundle `migrator` stage; compose `crawler-migrator` + `crawler-api`; SQL Server healthcheck
 - [x] Verified: `docker compose up -d --build` → migrator `Done.`, `/health` 200, create 201, history, Swagger 200 on :8080; migrator creates all tables on an empty database
 - [x] README: Docker run path, architecture, event-driven design, trade-offs, known limitations
+- [x] CORS for the React UI (origins from config; verified preflight for QUERY/POST, unknown origin gets no CORS headers)
 - [ ] Next steps: worker in compose (needs the worker's Dockerfile), API integration tests
 
 ## Verification (current step)

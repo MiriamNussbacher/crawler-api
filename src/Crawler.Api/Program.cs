@@ -5,9 +5,11 @@ using Crawler.Api.HealthChecks;
 using Crawler.Repositories;
 using Crawler.Services;
 using Crawler.Services.Messaging;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -66,6 +68,17 @@ try
             .Build();
     });
 
+    builder.Services.AddOptions<CorsSettings>()
+        .Bind(builder.Configuration.GetSection(CorsSettings.SectionName));
+
+    builder.Services.AddCors();
+    builder.Services.AddOptions<CorsOptions>()
+        .Configure<IOptions<CorsSettings>>((cors, settings) => cors.AddDefaultPolicy(policy => policy
+            .WithOrigins(settings.Value.AllowedOrigins)
+            .WithMethods(HttpMethods.Get, HttpMethods.Post, "QUERY")
+            .WithHeaders(HeaderNames.ContentType)
+            .WithExposedHeaders(HeaderNames.Location)));
+
     builder.Services.AddHealthChecks()
         .AddDbContextCheck<CrawlerDbContext>("database")
         .AddCheck<KafkaHealthCheck>("kafka");
@@ -91,6 +104,7 @@ try
     app.UseSerilogRequestLogging();
     app.UseExceptionHandler();
     app.UseStatusCodePages();
+    app.UseCors();
 
     if (app.Environment.IsDevelopment())
     {

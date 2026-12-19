@@ -8,6 +8,7 @@ See [SPEC.md](SPEC.md) for what is built and [PLAN.md](PLAN.md) for how.
 
 - Docker Desktop
 - .NET 10 SDK (only to run the API outside Docker, run the tests, or add migrations)
+- Node.js 20+ (for the React UI)
 
 ## How to run
 
@@ -68,6 +69,26 @@ To see the messages the API publishes:
 ```powershell
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:29092 --topic crawl-jobs.requested --from-beginning --property print.key=true
 ```
+
+### Run the React UI
+
+The UI is in a sibling repository, `../AltevaRCM.Web` (React + Vite + TypeScript). Start the API first, with option A or B.
+
+```powershell
+cd ../AltevaRCM.Web
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. In development, the Vite dev server proxies `/api/*` to the API, so no CORS setup is needed. The proxy target is `http://localhost:5016` (option B) by default. If the API runs in Docker (option A), point the proxy at port 8080:
+
+```powershell
+$env:API_PROXY_TARGET = "http://localhost:8080"; npm run dev
+```
+
+You can also put `API_PROXY_TARGET=http://localhost:8080` in `../AltevaRCM.Web/.env` (see its `.env.example`). `npm run build` type-checks and builds the UI into `dist/`.
+
+**CORS:** the API also accepts direct browser calls from the origins in `Cors:AllowedOrigins`. In Development (`dotnet run` and the compose `crawler-api`) that is `http://localhost:5173`. In other environments the list is empty, so cross-origin calls are blocked. To skip the proxy, set `VITE_API_BASE_URL=http://localhost:5016` (or `:8080`) in the UI's `.env`. To allow another origin, add it to `Cors:AllowedOrigins` in `appsettings.{Environment}.json` or with an environment variable such as `Cors__AllowedOrigins__0`.
 
 ### Run the tests
 
