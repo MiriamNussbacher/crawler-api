@@ -26,17 +26,17 @@ A job-based web crawler. A user submits a URL; the job is processed asynchronous
 
 ## Endpoints
 
-Routes are ours to define (the assignment leaves them open). The remaining TBD routes are decided when they are built.
+Routes are ours to define (the assignment leaves them open). The worker's health route is defined in the worker repo.
 
 | Method | Route | Purpose | Success | Errors |
 |--------|-------|---------|---------|--------|
-| POST | `/api/crawl-jobs` | Create job. Body `{ url, maxDepth? }` → `{ jobId }`. `url` absolute http/https; `maxDepth` 0–10, default 2 | 201 + `Location` | 400 |
+| POST | `/api/crawl-jobs` | Create job. Body `{ url, maxDepth? }` → `{ jobId }`. `url` absolute http/https; `maxDepth` 0–10, default 2 | 201 + `Location` | 400, 503 |
 | GET | `/api/crawl-jobs/{jobId}` | Job status and summary (incl. progress) | 200 | 404 |
-| GET | TBD | Hierarchical tree result | 200 | 404 |
-| GET/QUERY | TBD | Job history: paginated, most recent first | 200 | 400 |
-| GET | TBD | Health: API | 200 | 503 |
-| GET | TBD | Health: Worker | 200 | 503 |
-| *optional* | TBD | Cancel job *(decision pending)* | | |
+| GET | `/api/crawl-jobs/{jobId}/tree` | Hierarchical tree result (partial while the job runs) | 200 | 404 |
+| GET / QUERY | `/api/crawl-jobs` | Job history: paginated, filtered, newest first by default. GET takes query-string parameters; QUERY takes the same fields as a JSON body | 200 | 400 |
+| POST | `/api/crawl-jobs/{jobId}/cancel` | Cancel a `Pending` or `Running` job | 204 | 404, 409 |
+| GET | `/health` | Health: API (database + Kafka) | 200 | 503 |
+| GET | TBD (worker repo) | Health: Worker | 200 | 503 |
 
 ## Business rules
 
@@ -83,7 +83,8 @@ Routes are ours to define (the assignment leaves them open). The remaining TBD r
 
 <!-- Decisions made where the assignment is silent. -->
 
-- *Pending: see open questions below.*
+- Cancel is included: a user can cancel a `Pending` or `Running` job; the worker stops at its next status check.
+- *Other assumptions pending: see open questions below.*
 
 ## Out of scope
 
@@ -92,11 +93,9 @@ Routes are ours to define (the assignment leaves them open). The remaining TBD r
 
 ## Open questions (spec-level)
 
-- Cancel job (optional): include or cut.
 - Which links are followed: same-domain only, or external too.
 - What counts as "within the starting domain" (exact host vs. `www.` / subdomains).
 - Counting outgoing links: unique per page vs. every `<a>`.
 - What "progress" means.
 - `maxDepth` and max-pages limits: allowed range, per-job or config only.
-- Route structure; history as `QUERY` vs `GET`.
 - SSE/SignalR (stretch) and CI pipeline (optional): include or cut.

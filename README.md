@@ -65,6 +65,26 @@ To see the messages the API publishes:
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:29092 --topic crawl-jobs.requested --from-beginning --property print.key=true
 ```
 
+## Endpoints
+
+| Method | Route | Result |
+|--------|-------|--------|
+| POST | `/api/crawl-jobs` | Create a job → 201 + `Location`; 400 invalid; 503 Kafka down |
+| GET | `/api/crawl-jobs/{jobId}` | Job status and summary → 200; 404 |
+| GET | `/api/crawl-jobs/{jobId}/tree` | Page tree (partial while running; `root` null before any page) → 200; 404 |
+| GET | `/api/crawl-jobs?page=&pageSize=&status=&url=&createdFrom=&createdTo=&orderBy=&desc=` | History → `{ items, page, pageSize, totalCount }`; 400 invalid |
+| QUERY | `/api/crawl-jobs` (same fields as a JSON body) | History, same as GET. Swagger can't send QUERY: use the `.http` file or curl |
+| POST | `/api/crawl-jobs/{jobId}/cancel` | Cancel a `Pending`/`Running` job → 204; 404; 409 already finished |
+| GET | `/health` | Database + Kafka → 200 Healthy; 503 Unhealthy |
+
+History defaults: `page=1`, `pageSize=20` (max 100), `orderBy=CreatedAt` (also `CompletedAt`, `Status`, `Url`), `desc=true`. Enum values are strings, e.g. `"status": "Running"`.
+
+The tree lists each page once, under the first parent that found it (breadth-first). Pages that were found but not crawled, such as external links, appear as leaves with `crawled: false`.
+
+```powershell
+curl.exe -X QUERY http://localhost:5016/api/crawl-jobs -H "Content-Type: application/json" -d '{\"status\":\"Pending\",\"pageSize\":5}'
+```
+
 ## Messaging
 
 `POST /api/crawl-jobs` saves the job as `Pending`, then publishes one message:

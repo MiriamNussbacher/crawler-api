@@ -143,4 +143,83 @@ public class CrawlJobServiceTests
         Assert.Equal(DateTimeKind.Utc, response.StartedAt?.Kind);
         Assert.Null(response.CompletedAt);
     }
+
+    [Fact]
+    public async Task ListAsync_Query_PassesCriteriaAndPagingToRepository()
+    {
+        CrawlJobListCriteria? criteria = null;
+        _repository
+            .Setup(repository => repository.ListAsync(It.IsAny<CrawlJobListCriteria>(), It.IsAny<CancellationToken>()))
+            .Callback<CrawlJobListCriteria, CancellationToken>((value, _) => criteria = value)
+            .ReturnsAsync(new CrawlJobPage([], 45));
+        var createdFrom = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var query = new CrawlJobQuery(
+            Page: 3, PageSize: 10, Status: JobStatus.Completed, Url: "  example  ",
+            CreatedFrom: createdFrom, OrderBy: CrawlJobSortField.Url, Desc: false);
+
+        var response = await _service.ListAsync(query, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            new CrawlJobListCriteria(20, 10, JobStatus.Completed, "example", createdFrom, null, CrawlJobSortField.Url, false),
+            criteria);
+        Assert.Equal(3, response.Page);
+        Assert.Equal(10, response.PageSize);
+        Assert.Equal(45, response.TotalCount);
+    }
+
+    [Fact]
+    public async Task CancelAsync_ActiveJob_ReturnsCanceled()
+    {
+        var jobId = Guid.NewGuid();
+        _repository
+            .Setup(repository => repository.TryCancelAsync(jobId, Now.UtcDateTime, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var result = await _service.CancelAsync(jobId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(CancelCrawlJobResult.Canceled, result);
+    }
+
+    [Fact]
+    public async Task CancelAsync_UnknownJob_ReturnsNotFound()
+    {
+        _repository
+            .Setup(repository => repository.GetByJobIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((CrawlJob?)null);
+
+        var result = await _service.CancelAsync(Guid.NewGuid(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(CancelCrawlJobResult.NotFound, result);
+    }
+
+    [Fact]
+    public async Task CancelAsync_FinishedJob_ReturnsAlreadyFinished()
+    {
+        var job = new CrawlJob
+        {
+            JobId = Guid.NewGuid(),
+            Url = "https://example.com/",
+            StartingDomain = "example.com",
+            Status = JobStatus.Completed
+        };
+        _repository
+            .Setup(repository => repository.GetByJobIdAsync(job.JobId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(job);
+
+        var result = await _service.CancelAsync(job.JobId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(CancelCrawlJobResult.AlreadyFinished, result);
+    }
+
+    [Fact]
+    public async Task GetTreeAsync_UnknownJob_ReturnsNull()
+    {
+        _repository
+            .Setup(repository => repository.GetByJobIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((CrawlJob?)null);
+
+        var tree = await _service.GetTreeAsync(Guid.NewGuid(), TestContext.Current.CancellationToken);
+
+        Assert.Null(tree);
+    }
 }
