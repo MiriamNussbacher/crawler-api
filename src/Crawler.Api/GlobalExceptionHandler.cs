@@ -1,3 +1,4 @@
+using Crawler.Services.Messaging;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,7 +16,14 @@ public class GlobalExceptionHandler(
         logger.LogError(exception, "Unhandled exception for {RequestMethod} {RequestPath}",
             httpContext.Request.Method, httpContext.Request.Path);
 
-        httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        var (status, title) = exception switch
+        {
+            MessagePublishException => (StatusCodes.Status503ServiceUnavailable,
+                "The crawl job could not be queued. Please try again later."),
+            _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.")
+        };
+
+        httpContext.Response.StatusCode = status;
 
         return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {
@@ -23,8 +31,8 @@ public class GlobalExceptionHandler(
             Exception = exception,
             ProblemDetails = new ProblemDetails
             {
-                Status = StatusCodes.Status500InternalServerError,
-                Title = "An unexpected error occurred."
+                Status = status,
+                Title = title
             }
         });
     }

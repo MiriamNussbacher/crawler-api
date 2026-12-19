@@ -1,8 +1,11 @@
 using System.Text.Json.Serialization;
+using Confluent.Kafka;
 using Crawler.Api;
 using Crawler.Repositories;
 using Crawler.Services;
+using Crawler.Services.Messaging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,7 +19,26 @@ var connectionString = builder.Configuration.GetConnectionString("CrawlerDb")
 
 builder.Services.AddDbContext<CrawlerDbContext>(options => options.UseSqlServer(connectionString));
 
+builder.Services.AddOptions<KafkaOptions>()
+    .Bind(builder.Configuration.GetSection(KafkaOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddSingleton<IProducer<string, string>>(services =>
+{
+    var kafkaOptions = services.GetRequiredService<IOptions<KafkaOptions>>().Value;
+
+    return new ProducerBuilder<string, string>(new ProducerConfig
+    {
+        BootstrapServers = kafkaOptions.BootstrapServers,
+        Acks = Acks.All,
+        EnableIdempotence = true,
+        MessageTimeoutMs = kafkaOptions.MessageTimeoutMs
+    }).Build();
+});
+
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<ICrawlJobPublisher, KafkaCrawlJobPublisher>();
 builder.Services.AddScoped<ICrawlJobRepository, CrawlJobRepository>();
 builder.Services.AddScoped<ICrawlJobService, CrawlJobService>();
 
@@ -29,9 +51,9 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
+app.UseSerilogRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
-app.UseSerilogRequestLogging();
 
 if (app.Environment.IsDevelopment())
 {

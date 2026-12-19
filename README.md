@@ -24,6 +24,8 @@ This starts:
 | Service | Port | Notes |
 |---------|------|-------|
 | SQL Server 2022 (Developer edition) | `localhost,1433` | user `sa`, password `Crawler_Dev_Pa55!` |
+| Kafka (KRaft, single node) | `localhost:9092` (host), `kafka:29092` (containers) | topic auto-creation is off |
+| kafka-init (one-shot) | | creates `crawl-jobs.requested` and `crawl-jobs.requested.dlt` (3 partitions each), then exits |
 | Seq (log viewer) | UI: http://localhost:8081, ingestion: 5341 | |
 
 The SA password in `docker-compose.yml` is a **local development password only**. Never use it outside your machine.
@@ -56,6 +58,22 @@ dotnet run --project src/Crawler.Api --launch-profile http
 - Swagger UI (Development only): http://localhost:5016/swagger
 - OpenAPI document: http://localhost:5016/openapi/v1.json
 - Sample requests: `src/Crawler.Api/Crawler.Api.http`
+
+To see the messages the API publishes:
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:29092 --topic crawl-jobs.requested --from-beginning --property print.key=true
+```
+
+## Messaging
+
+`POST /api/crawl-jobs` saves the job as `Pending`, then publishes one message:
+
+- **Topic:** `crawl-jobs.requested`, key = `jobId` (all messages for a job go to the same partition).
+- **Value (JSON, camelCase):** `{ "jobId": "<guid>", "url": "<normalized url>", "maxDepth": 2, "requestedAt": "<ISO-8601 UTC>" }`
+- **Producer:** `Acks=All` with idempotence enabled, and a 5 s delivery timeout (`Kafka:MessageTimeoutMs`).
+- **If Kafka can't be reached:** the job is marked `Failed` ("Failed to enqueue the crawl job.") and the API returns **503** `ProblemDetails`.
+- **Known limitation:** saving and publishing are two separate steps. If the API crashes between them, the job stays `Pending` and is never processed. A transactional outbox would fix this.
 
 ### 5. Run the tests
 

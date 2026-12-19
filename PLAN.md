@@ -103,7 +103,11 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 2. `repository.AddAsync` + `SaveChangesAsync`, with the CancellationToken passed through.
 3. Log `"Crawl job {JobId} created for {Url} with max depth {MaxDepth}"`.
 4. Publish `CrawlJobRequested` to Kafka.
-5. On `ProduceException`/`KafkaException`: `job.MarkFailed("Failed to enqueue crawl job", now)`, save, log Error with the exception, throw `JobEnqueueFailedException`. `GlobalExceptionHandler` maps it to 503 and anything else to 500, logging each unhandled exception once.
+5. The publisher wraps `KafkaException` in `MessagePublishException`. The service then:
+   - sets `Status = Failed`, `FailureReason` and `CompletedAt`;
+   - calls `UpdateAsync` with `CancellationToken.None`, so the failure is recorded even if the client disconnected;
+   - logs a Warning and rethrows.
+6. `GlobalExceptionHandler` maps `MessagePublishException` to 503 and anything else to 500, logging the exception once. `UseSerilogRequestLogging()` runs before `UseExceptionHandler()`, so the request line shows the final status code.
 
 ## Messaging
 
@@ -152,8 +156,9 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 - [x] Api: Serilog + Seq, `GlobalExceptionHandler`, `CrawlJobsController` (POST + GET by id), `.http` file, Swagger UI
 - [x] Validation hardening (SSRF, credentials, normalized length, strict numbers, ProblemDetails for 404/405)
 - [x] Tests: `tests/Crawler.Tests` (validation + service)
-- [ ] Kafka: compose `kafka` + `kafka-init`, `CrawlJobRequested`, `KafkaMessagePublisher`, `KafkaOptions`, `JobEnqueueFailedException` → 503
-- [ ] Verify Kafka (see below)
+- [x] Kafka: compose `kafka` (host + internal listeners, auto-create off) + `kafka-init` (`crawl-jobs.requested`, `crawl-jobs.requested.dlt`)
+- [x] `CrawlJobRequested`, `ICrawlJobPublisher`/`KafkaCrawlJobPublisher` (wraps `KafkaException` in `MessagePublishException`), `KafkaOptions` validated on start; publish failure → job `Failed` + 503
+- [x] Verified: message on the topic; Kafka stopped → 503 in ~5 s, job `Failed`, exception logged once
 - [ ] Next steps: tree, history, health, API integration tests, README sections, worker in compose
 
 ## Verification (current step)

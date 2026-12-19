@@ -1,7 +1,9 @@
 using Crawler.Domain;
+using Crawler.Domain.Messages;
 using Crawler.Dtos;
 using Crawler.Repositories;
 using Crawler.Services;
+using Crawler.Services.Messaging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -12,6 +14,7 @@ public class CrawlJobServiceTests
     private static readonly DateTimeOffset Now = new(2026, 12, 19, 10, 30, 0, TimeSpan.Zero);
 
     private readonly Mock<ICrawlJobRepository> _repository = new();
+    private readonly Mock<ICrawlJobPublisher> _publisher = new();
     private readonly CrawlJobService _service;
     private CrawlJob? _savedJob;
 
@@ -25,7 +28,41 @@ public class CrawlJobServiceTests
             .Callback<CrawlJob, CancellationToken>((job, _) => _savedJob = job)
             .Returns(Task.CompletedTask);
 
-        _service = new CrawlJobService(_repository.Object, timeProvider.Object, NullLogger<CrawlJobService>.Instance);
+        _service = new CrawlJobService(
+            _repository.Object,
+            _publisher.Object,
+            timeProvider.Object,
+            NullLogger<CrawlJobService>.Instance);
+    }
+
+    [Fact]
+    public async Task CreateAsync_ValidRequest_PublishesCrawlJobRequested()
+    {
+        var request = new CreateCrawlJobRequest("https://example.com/docs#intro", 4);
+
+        var response = await _service.CreateAsync(request, TestContext.Current.CancellationToken);
+
+        _publisher.Verify(publisher => publisher.PublishAsync(
+            new CrawlJobRequested(response.JobId, "https://example.com/docs", 4, Now.UtcDateTime),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateAsync_PublishFails_MarksJobFailedAndRethrows()
+    {
+        _publisher
+            .Setup(publisher => publisher.PublishAsync(It.IsAny<CrawlJobRequested>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MessagePublishException("Kafka is down.", new InvalidOperationException()));
+        var request = new CreateCrawlJobRequest("https://example.com");
+
+        await Assert.ThrowsAsync<MessagePublishException>(
+            () => _service.CreateAsync(request, TestContext.Current.CancellationToken));
+
+        Assert.NotNull(_savedJob);
+        Assert.Equal(JobStatus.Failed, _savedJob.Status);
+        Assert.Equal(CrawlJobService.EnqueueFailedReason, _savedJob.FailureReason);
+        Assert.Equal(Now.UtcDateTime, _savedJob.CompletedAt);
+        _repository.Verify(repository => repository.UpdateAsync(_savedJob, CancellationToken.None), Times.Once);
     }
 
     [Fact]
