@@ -11,11 +11,9 @@ public class CrawlJobsController(ICrawlJobService crawlJobService) : ControllerB
     [HttpPost]
     [ProducesResponseType<CreateCrawlJobResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<CreateCrawlJobResponse>> CreateAsync(
-        CreateCrawlJobRequest request,
-        CancellationToken cancellationToken)
+    public async Task<ActionResult<CreateCrawlJobResponse>> CreateAsync(CreateCrawlJobRequest request)
     {
-        var response = await crawlJobService.CreateAsync(request, cancellationToken);
+        var response = await crawlJobService.CreateAsync(request);
 
         return CreatedAtAction(nameof(GetByJobIdAsync), new { jobId = response.JobId }, response);
     }

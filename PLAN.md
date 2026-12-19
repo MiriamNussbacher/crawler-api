@@ -123,14 +123,24 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 ### Create flow (`CrawlJobService.CreateAsync`)
 
 1. Build `CrawlJob`: new JobId, `Pending`, `CreatedAt` from the injected `TimeProvider`.
-2. `repository.AddAsync` + `SaveChangesAsync`, with the CancellationToken passed through.
+2. `repository.AddAsync` + `SaveChangesAsync`.
 3. Log `"Crawl job {JobId} created for {Url} with max depth {MaxDepth}"`.
 4. Publish `CrawlJobRequested` to Kafka.
+
+Save and publish both use `CancellationToken.None`, and `CreateAsync` takes no token. A client disconnect could otherwise cancel the request after the row was committed but before the publish, leaving the job `Pending` forever. Once creation starts, the job always ends up queued or `Failed`. The insert is short, and `MessageTimeoutMs` (5 s) bounds the publish.
 5. The publisher wraps `KafkaException` in `MessagePublishException`. The service then:
    - sets `Status = Failed`, `FailureReason` and `CompletedAt`;
    - calls `UpdateAsync` with `CancellationToken.None`, so the failure is recorded even if the client disconnected;
    - logs a Warning and rethrows.
 6. `GlobalExceptionHandler` maps `MessagePublishException` to 503 and anything else to 500, logging the exception once. `UseSerilogRequestLogging()` runs before `UseExceptionHandler()`, so the request line shows the final status code.
+7. If saving `Failed` also fails (DB down too), that error is logged as `Error` and the original `MessagePublishException` is still rethrown, so the client still gets 503.
+
+### Error handling & logging
+
+- No blanket try/catch: exceptions reach `UseExceptionHandler` + `GlobalExceptionHandler` (logged once). A try/catch exists only where the code handles the error (publisher, enqueue-failure path, Kafka health check).
+- Client disconnects: `UseExceptionHandler` already returns 499 and logs at Debug (built in since .NET 8).
+- Startup: a Serilog bootstrap logger (same sinks, from configuration) plus try/catch around the host. Startup failures are logged once as `Fatal`, and the process exits with code 1. The host's own "Hosting failed to start" is silenced via a `Microsoft.Extensions.Hosting.Internal.Host: Fatal` override. `HostAbortedException` (thrown by EF tools and the migrations bundle) is ignored.
+- Kafka client: error callbacks → `ILogger` (`Warning`, or `Error` if fatal). librdkafka's internal log lines → `Debug` under the `Confluent.Kafka` category, hidden by default (override `Warning`).
 
 ## Messaging
 
@@ -146,8 +156,10 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 - `sqlserver`: `mcr.microsoft.com/mssql/server:2022-latest`, port 1433, fixed **local-dev-only** SA password in the compose file (no `.env`).
 - `kafka`: `apache/kafka`, KRaft single node, host listener `localhost:9092`.
 - `kafka-init`: one-shot container that creates `crawl-jobs.requested` with `kafka-topics.sh --create --if-not-exists`.
-- For now the API runs locally (`dotnet run`); its connection string comes from `dotnet user-secrets`.
-- Migrations are applied manually with `dotnet ef database update`.
+- `sqlserver` has a `sqlcmd SELECT 1` healthcheck, so services can wait until it accepts connections.
+- `crawler-migrator`: one-shot, built from the `migrator` stage of `src/Crawler.Api/Dockerfile` (an EF Core migrations bundle). It waits for a healthy `sqlserver`, applies the migrations, and exits.
+- `crawler-api`: built from the `api` stage (multi-stage: SDK publish, then the `aspnet:10.0` runtime as a non-root user). It runs on port 8080 in Development (so Swagger is on) and starts after the migrator and `kafka-init` complete. Its config comes from env vars: connection string, `Kafka__BootstrapServers=kafka:29092`, and the Seq URL `http://seq:5341`.
+- On the host, the API can still run with `dotnet run` (user-secrets connection string) and `dotnet ef database update`.
 
 ## Key decisions
 
@@ -163,7 +175,8 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 | Kafka client | Confluent.Kafka | Official client; retry/DLQ logic stays explicit and explainable |
 | Message body | jobId, url, maxDepth, requestedAt | Worker can start without a DB read; DB stays the source of truth |
 | Migrations | Manual `dotnet ef` | Explicit, prod-like |
-| Run mode | Infra in compose, API local | Fast debugging loop |
+| Run mode | Everything in compose; API also runnable on the host | One command for reviewers; fast debugging loop on the host |
+| Migrations in Docker | One-shot migrator container (EF migrations bundle) | `docker compose up` creates the schema; the API never migrates on startup |
 | `maxDepth` | 0–10, default 2 | The page cap is the main guard |
 
 ## Tasks
@@ -184,7 +197,10 @@ Migrations: `InitialCreate`, `AddPagesAndEdges`.
 - [x] Verified: message on the topic; Kafka stopped → 503 in ~5 s, job `Failed`, exception logged once
 - [x] History (GET + QUERY, paging/filter/order whitelist), tree (BFS, partial), cancel (atomic conditional update), `/health` (DB + Kafka); unit tests for the tree builder, list mapping and cancel
 - [x] Verified live: list/filters/ordering, 400s for bad paging/enum/date range, QUERY body, cancel 204/409/404, tree from real SQL rows, `/health` 503 with Kafka stopped
-- [ ] Next steps: API integration tests, README sections (architecture, limitations), worker in compose
+- [x] Docker: API Dockerfile (multi-stage, non-root) + migrations-bundle `migrator` stage; compose `crawler-migrator` + `crawler-api`; SQL Server healthcheck
+- [x] Verified: `docker compose up -d --build` → migrator `Done.`, `/health` 200, create 201, history, Swagger 200 on :8080; migrator creates all tables on an empty database
+- [x] README: Docker run path, architecture, event-driven design, trade-offs, known limitations
+- [ ] Next steps: worker in compose (needs the worker's Dockerfile), API integration tests
 
 ## Verification (current step)
 

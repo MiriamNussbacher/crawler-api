@@ -1,4 +1,4 @@
-using Crawler.Domain;
+﻿using Crawler.Domain;
 using Crawler.Domain.Messages;
 using Crawler.Dtos;
 using Crawler.Repositories;
@@ -15,7 +15,7 @@ public class CrawlJobService(
 {
     public const string EnqueueFailedReason = "Failed to enqueue the crawl job.";
 
-    public async Task<CreateCrawlJobResponse> CreateAsync(CreateCrawlJobRequest request, CancellationToken cancellationToken)
+    public async Task<CreateCrawlJobResponse> CreateAsync(CreateCrawlJobRequest request)
     {
         var uri = new Uri(request.Url, UriKind.Absolute);
 
@@ -29,12 +29,14 @@ public class CrawlJobService(
             CreatedAt = timeProvider.GetUtcNow().UtcDateTime
         };
 
-        await repository.AddAsync(job, cancellationToken);
+        // Save and publish are not cancelable: a client disconnect could otherwise leave a saved job Pending
+        // without a message. The insert is short and Kafka's MessageTimeoutMs bounds the publish.
+        await repository.AddAsync(job, CancellationToken.None);
 
         logger.LogInformation("Crawl job {JobId} created for {Url} with max depth {MaxDepth}",
             job.JobId, job.Url, job.MaxDepth);
 
-        await PublishRequestedAsync(job, cancellationToken);
+        await PublishRequestedAsync(job);
 
         return new CreateCrawlJobResponse(job.JobId);
     }
@@ -101,13 +103,13 @@ public class CrawlJobService(
         return CancelCrawlJobResult.AlreadyFinished;
     }
 
-    private async Task PublishRequestedAsync(CrawlJob job, CancellationToken cancellationToken)
+    private async Task PublishRequestedAsync(CrawlJob job)
     {
         var message = new CrawlJobRequested(job.JobId, job.Url, job.MaxDepth, job.CreatedAt);
 
         try
         {
-            await publisher.PublishAsync(message, cancellationToken);
+            await publisher.PublishAsync(message, CancellationToken.None);
         }
         catch (MessagePublishException)
         {
@@ -124,7 +126,16 @@ public class CrawlJobService(
         job.FailureReason = EnqueueFailedReason;
         job.CompletedAt = timeProvider.GetUtcNow().UtcDateTime;
 
-        await repository.UpdateAsync(job, CancellationToken.None);
+        try
+        {
+            await repository.UpdateAsync(job, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Crawl job {JobId} could not be marked as {Status} after the publish failure",
+                job.JobId, job.Status);
+            return;
+        }
 
         logger.LogWarning("Crawl job {JobId} marked as {Status}: {FailureReason}",
             job.JobId, job.Status, job.FailureReason);
